@@ -1,0 +1,10 @@
+# Career Compass Mini — dependencies
+# pip install -r requirements.txt
+
+google-genai>=0.8.0        # Gemini 2.5 Flash-Lite (generate + embed)
+pinecone>=5.0.0            # Vector store for RAG
+tavily-python>=0.5.0       # Live web search
+langgraph>=0.2.0           # 4-node agent graph
+langchain-core>=0.3.0      # LangGraph dependency
+python-dotenv>=1.0.0       # .env loader
+pdfplumber>=0.11.0         # PDF text extraction
