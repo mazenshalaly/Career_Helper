@@ -1,12 +1,17 @@
 """
-llm.py — Gemini 2.5 Flash-Lite wrapper.
+llm.py — Gemini wrapper (google-genai SDK).
+
+KEY FINDING: The SDK defaults to api_version='v1beta' which supports:
+  - generate_content() with system_instruction  ✅
+  - embed_content() with text-embedding-004     ✅
+
+DO NOT override api_version — any override breaks one or both endpoints.
+One default client handles everything.
 
 Design constraints (free tier safe):
-  • The entire agent makes EXACTLY 1 LLM call per user query.
-  • All context (RAG chunks + search results + memory) is assembled
-    first, then sent in ONE prompt to Gemini.
-  • Exponential back-off on 429 so we never crash on rate limits.
-  • Embeddings use a separate, cheaper endpoint (text-embedding-004).
+  - Exactly 1 generate() call per user query.
+  - Exponential back-off on 429 / quota errors.
+  - embed() uses a separate free quota (1 500 RPM).
 """
 
 import json
@@ -16,30 +21,26 @@ from google.genai import types
 
 import settings
 
-# ── Single shared client ──────────────────────────────────────
+# ── Single client — default api_version (v1beta) ──────────────
+# DO NOT pass http_options or api_version here.
+# v1beta supports both generate_content AND embed_content.
 _client = genai.Client(api_key=settings.GEMINI_API_KEY)
 
-# ── Generation config (reused for every call) ─────────────────
-_GEN_CFG = types.GenerateContentConfig(
-    temperature=settings.TEMPERATURE,
-    max_output_tokens=settings.MAX_OUTPUT_TOKENS,
-)
 
-
-# ── Main generation call ──────────────────────────────────────
+# ── Generation ────────────────────────────────────────────────
 
 def generate(prompt: str, system: str = "") -> str:
     """
-    Send ONE prompt to Gemini and return the text.
-    Retries up to 3 times with back-off on quota errors (429).
+    Send ONE prompt to Gemini and return the text response.
+    Retries up to 3 times with exponential back-off on quota errors.
 
-    This is the ONLY function that calls the Gemini generate endpoint.
-    The whole agent calls it exactly once per user query.
+    This is the ONLY generate endpoint call in the entire agent.
+    Called exactly once per user query.
     """
     cfg = types.GenerateContentConfig(
         temperature=settings.TEMPERATURE,
         max_output_tokens=settings.MAX_OUTPUT_TOKENS,
-        system_instruction=system or None,
+        system_instruction=system if system else None,
     )
 
     for attempt in range(3):
@@ -54,40 +55,42 @@ def generate(prompt: str, system: str = "") -> str:
         except Exception as e:
             msg = str(e).lower()
             if "429" in msg or "quota" in msg or "resource_exhausted" in msg:
-                wait = 2 ** (attempt + 1)   # 2s, 4s, 8s
-                print(f"  [LLM] Rate limit hit — waiting {wait}s (attempt {attempt+1}/3)")
+                wait = 2 ** (attempt + 1)   # 2s → 4s → 8s
+                print(f"  [LLM] Rate limit — waiting {wait}s (attempt {attempt+1}/3)")
                 time.sleep(wait)
             else:
                 raise
 
-    raise RuntimeError("Gemini quota exceeded after 3 retries. Try again in a minute.")
+    raise RuntimeError(
+        "Gemini quota exceeded after 3 retries. Wait a minute and try again."
+    )
 
 
 def generate_json(prompt: str, system: str = "") -> dict | list:
     """
     Ask Gemini for a JSON response and parse it.
-    Strips markdown fences automatically.
-    Calls generate() — still counts as exactly 1 LLM call.
+    Strips markdown fences if the model wraps output in them.
+    Still counts as exactly 1 generate() call.
     """
-    sys_with_json = (
+    sys_json = (
         (system + "\n\n" if system else "")
         + "Return ONLY valid JSON — no markdown fences, no prose."
     )
-    raw = generate(prompt, system=sys_with_json)
+    raw   = generate(prompt, system=sys_json)
     clean = raw.strip().lstrip("```json").lstrip("```").rstrip("```").strip()
     return json.loads(clean)
 
 
-# ── Embedding call (separate, very cheap endpoint) ────────────
+# ── Embedding ─────────────────────────────────────────────────
 
 def embed(text: str) -> list[float]:
     """
-    Embed a short text using Gemini text-embedding-004 (dim=768).
-    Free tier: 1 500 RPM — essentially unlimited for this use case.
-    Does NOT count against the generate quota.
+    Embed text using Gemini text-embedding-004 (output dim=768).
+    Works on default v1beta endpoint — no api_version override needed.
+    Free quota: 1 500 RPM — does NOT count against generate quota.
     """
     resp = _client.models.embed_content(
-        model="models/text-embedding-004",
+        model="text-embedding-004",
         contents=text,
     )
     return resp.embeddings[0].values
