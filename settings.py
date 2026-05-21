@@ -49,7 +49,7 @@ TAVILY_MAX_RESULTS: int = 4     # 4 results = enough context, saves quota
 
 # ── Pinecone ──────────────────────────────────────────────────
 PINECONE_TOP_K:  int = 3        # retrieve 3 nearest chunks per query
-EMBED_DIM:       int = 768      # gemini text-embedding-004 output dimension
+EMBED_DIM:       int = 3072     # gemini text-embedding-004 output dimension
 
 # ── SQLite ────────────────────────────────────────────────────
 DB_PATH: str = _opt("DB_PATH", "data/memory.db")
