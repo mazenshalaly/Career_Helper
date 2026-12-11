@@ -5,7 +5,7 @@
 
 ---
 
-## Abstract *(for your paper)*
+## Abstract 
 
 Career Compass Mini is a lightweight LangGraph-based agent that answers
 career questions by combining three sources of context: (1) **RAG** —
